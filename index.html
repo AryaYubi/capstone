@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gap Planner - Prototype Awal</title>
+<title>Gap Planner - MVP v2 (Q3.08)</title>
 <style>
   :root {
     --bg: #f3f6fb;
@@ -87,7 +87,7 @@
     box-shadow: var(--shadow);
   }
   label, .lbl { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
-  select, input[type="time"], input[type="text"] {
+  select, input[type="time"], input[type="text"], input[type="number"] {
     width: 100%;
     font: inherit;
     padding: 12px;
@@ -267,6 +267,16 @@
         <span class="tag">Perkiraan, bukan jaminan</span>
         <p class="note">Angka pada prototype ini adalah data contoh untuk mencoba alur, bukan hasil pengukuran.</p>
         <div id="modes"></div>
+        <div class="card" id="fixBox">
+          <div class="field">
+            <label for="walkInput">Tidak sesuai? Koreksi waktu jalan kakimu</label>
+            <input type="number" id="walkInput" min="1" max="90" inputmode="numeric" placeholder="Menit, mis. 12">
+            <p class="hint" id="walkHint">Saran berangkat akan memakai waktumu. Disimpan untuk rute ini.</p>
+          </div>
+          <p class="error" id="errWalk" role="alert"></p>
+          <button class="btn small" id="walkApply">Pakai waktuku</button>
+          <button class="btn small ghost" id="walkReset" hidden>Kembalikan ke perkiraan awal</button>
+        </div>
         <button class="btn" id="go2">Lihat saran</button>
         <button class="btn ghost" id="back2">Ubah kelas</button>
       </section>
@@ -367,7 +377,7 @@
     </div>
   </main>
 
-  <footer>Prototype awal Q3.03. Nilai perkiraan adalah contoh, bukan hasil pengukuran.</footer>
+  <footer>MVP v2 (Q3.08). Nilai perkiraan adalah contoh, bukan hasil pengukuran, kecuali yang kamu koreksi sendiri.</footer>
 </div>
 
 <nav class="tabs" aria-label="Menu utama">
@@ -524,22 +534,60 @@
     var t = timesFor(from, to);
     state = {
       from: from, to: to, out: toMin(out), start: toMin(start), friend: $('friend').value === 'yes',
-      walk: t.walk, ride: WAIT_RIDE + t.ride, wait: WAIT_RIDE, trip: t.ride, join: t.join
+      walk: t.walk, ride: WAIT_RIDE + t.ride, wait: WAIT_RIDE, trip: t.ride, join: t.join,
+      baseWalk: t.walk, userWalk: false
     };
+    var mine = getWalk(from, to);
+    if (mine) { state.walk = mine; state.userWalk = true; }
     state.gap = state.start - state.out;
+    buildModes();
+    $('errWalk').textContent = '';
+    $('walkInput').value = state.userWalk ? state.walk : '';
+    renderModes();
+    show('s2');
+  };
+
+  // ===== Koreksi waktu jalan kaki (F01) =====
+  function routeKey(a, b) { return [a, b].sort().join('|'); }
+  function loadWalk() {
+    try { var v = JSON.parse(localStorage.getItem('gp_walk') || '{}'); return (v && typeof v === 'object') ? v : {}; } catch (e) { return {}; }
+  }
+  function getWalk(a, b) { var n = loadWalk()[routeKey(a, b)]; return (typeof n === 'number' && n >= 1 && n <= 90) ? n : 0; }
+  function setWalk(a, b, n) {
+    var v = loadWalk();
+    if (n) v[routeKey(a, b)] = n; else delete v[routeKey(a, b)];
+    try { localStorage.setItem('gp_walk', JSON.stringify(v)); } catch (e) {}
+  }
+  function buildModes() {
     state.modes = [
-      { k: 'walk', name: 'Jalan kaki', sub: 'langsung berangkat', icon: '🚶', min: state.walk, avail: true },
+      { k: 'walk', name: 'Jalan kaki', sub: state.userWalk ? 'estimasimu sendiri' : 'perkiraan contoh', icon: '🚶', min: state.walk, avail: true },
       { k: 'join', name: 'Nebeng teman', sub: state.friend ? 'sudah janjian' : 'perlu teman searah', icon: '🤝', min: state.join, avail: state.friend },
       { k: 'ride', name: 'Ojol', sub: 'tunggu ' + state.wait + ' + tempuh ' + state.trip, icon: '🏍️', min: state.ride, avail: true }
     ];
     state.modes.forEach(function (m) { m.ok = m.avail && (m.min + BUFFER <= state.gap); });
-    renderModes();
-    show('s2');
+  }
+  $('walkApply').onclick = function () {
+    var raw = $('walkInput').value.trim();
+    var n = /^\d+$/.test(raw) ? parseInt(raw, 10) : 0;
+    if (n < 1 || n > 90) { $('errWalk').textContent = 'Isi waktu jalan kaki 1 sampai 90 menit.'; return; }
+    $('errWalk').textContent = '';
+    setWalk(state.from, state.to, n);
+    state.walk = n; state.userWalk = true;
+    buildModes(); renderModes();
+    toast('Memakai waktumu: ' + n + ' menit');
+  };
+  $('walkReset').onclick = function () {
+    setWalk(state.from, state.to, 0);
+    state.walk = state.baseWalk; state.userWalk = false;
+    $('walkInput').value = ''; $('errWalk').textContent = '';
+    buildModes(); renderModes();
+    toast('Kembali ke perkiraan awal');
   };
 
   // ===== Layar 2 =====
   function renderModes() {
     $('gapText').textContent = 'Jeda ' + state.gap + ' menit dari ' + state.from + ' ke ' + state.to + '.';
+    $('walkReset').hidden = !state.userWalk;
     var box = $('modes'); box.textContent = '';
     state.modes.forEach(function (m) {
       var card = document.createElement('div'); card.className = 'card';
@@ -588,7 +636,7 @@
       if (pick.k === 'walk') {
         state.advice = 'Berangkat pukul ' + fmt(dep) + ' dengan jalan kaki';
         $('adviceMain').textContent = 'Berangkat dengan jalan kaki';
-        $('adviceWhy').textContent = 'Perkiraan ' + pick.min + ' menit, tiba sekitar ' + fmt(dep + pick.min) + ', dengan cadangan ' + BUFFER + ' menit.';
+        $('adviceWhy').textContent = (state.userWalk ? 'Estimasimu ' : 'Perkiraan ') + pick.min + ' menit, tiba sekitar ' + fmt(dep + pick.min) + ', dengan cadangan ' + BUFFER + ' menit.';
       } else if (pick.k === 'join') {
         state.advice = 'Berangkat bersama temanmu pukul ' + fmt(dep);
         $('adviceMain').textContent = 'Berangkat bersama temanmu';
